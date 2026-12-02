@@ -1,6 +1,8 @@
-# JARVIS AI Personal Assistant — Windows desktop
+# JARVIS AI Personal Assistant — reconstructed source through Phase 2F
 
-**Import status: partial source import.** The source files recovered from the Phase 2F and earlier update artifacts are committed here. The full original workspace has not yet been imported. Do not treat this snapshot as a clean-machine installer or a complete runnable checkout. See the implementation and verification notes below.
+**Snapshot status:** Reconstructed from the uploaded December 1 source export, the later current-source export, and development updates through Phase 2F. Phase 2F installation on the live PC has not been confirmed. Local runtimes, model caches, credentials, generated binaries and the Windows icon were not present in the source exports. A clean-machine build and physical voice/desktop tests are pending.
+
+**Repository import verification:** all 124 reconstructed source and update files are included. The import re-ran 48 successful Python tests; two API test modules could not load because Groq is not installed in the import environment. A manual GitHub Actions workflow is provided for targeted tests and the frontend build; it has not been run.
 
 # JARVIS AI Personal Assistant — Windows desktop
 

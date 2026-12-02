@@ -1,0 +1,21 @@
+.ambient-panel{display:grid;gap:14px;padding:17px;min-width:0}
+.ambient-heading,.ambient-section h2,.ambient-suggestion,.ambient-stop{display:flex;align-items:center;gap:9px}
+.ambient-heading{justify-content:space-between;flex-wrap:wrap;color:var(--soft);font-size:12px}
+.ambient-heading>span{display:flex;align-items:center;gap:7px}.ambient-heading svg,.ambient-section h2 svg{color:var(--accent);flex:0 0 auto}
+.ambient-section{border:1px solid var(--line);border-radius:10px;background:#0b1a28;padding:13px;min-width:0}
+.ambient-section h2{font:700 13px var(--heading);margin:0 0 12px}
+.ambient-state{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;font-size:12px}
+.ambient-state div{display:flex;gap:8px;justify-content:space-between;padding:6px 0;border-bottom:1px solid #20384c;min-width:0}
+.ambient-state dt{color:var(--muted)}.ambient-state dd{display:flex;align-items:center;gap:4px;text-align:right;overflow-wrap:anywhere;min-width:0}
+.ambient-suggestion{padding:10px;border:1px solid #2b637b;border-radius:8px;background:#102d40;color:#cbf1ff;font-size:13px}
+.ambient-preview{width:min(100%,320px);margin:12px auto;border:1px solid #37617e;border-radius:8px;overflow:hidden;background:#050b14}
+.ambient-preview img{width:100%;display:block;aspect-ratio:4 / 3;object-fit:cover}.ambient-preview p{padding:20px;font-size:12px;text-align:center;color:var(--soft)}
+.ambient-panel button{border:1px solid #315169;border-radius:7px;padding:7px 10px;background:#14283b;color:var(--ink);font-size:12px}
+.ambient-panel button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+.ambient-panel .ambient-stop{border-color:#82484f;background:#402632;color:#ffd1d1}.ambient-panel .ambient-stop svg{color:#ffd1d1}
+.ambient-toggle{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid var(--line);color:var(--soft);font-size:12px}
+.ambient-toggle input{flex:0 0 auto;width:16px;height:16px}
+.ambient-modes,.ambient-schedule,.ambient-pin{display:flex;align-items:end;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.ambient-schedule label{display:grid;max-width:135px;gap:5px;font-size:11px;color:var(--soft)}
+.ambient-pin{margin-top:7px}.ambient-pin .voice-label{margin:0}
+@media(max-width:640px){.ambient-panel{padding:12px}.ambient-state{grid-template-columns:1fr}}

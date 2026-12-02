@@ -1,0 +1,6 @@
+faster-whisper==1.2.1
+mediapipe==1.2.3
+opencv-contrib-python==5.1.0.95
+openwakeword==0.6.0
+psutil==7.2.2
+sounddevice==0.5.6

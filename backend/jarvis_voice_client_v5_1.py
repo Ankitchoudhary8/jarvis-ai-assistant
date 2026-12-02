@@ -1,0 +1,631 @@
+"""JARVIS V8 voice client. Run using backend/.voice-venv on Windows.
+Uses the existing authenticated local API and whisper_voice.py.
+Optional Windows Credential Manager sign-in and opt-in local voice controls.
+V5 adds exact Core Audio volume control through Pycaw in the voice environment.
+The HTTP dashboard approval policy is not changed.
+"""
+import argparse
+import ctypes
+from ctypes import wintypes
+import base64
+import getpass
+import importlib.util
+import json
+import re
+import secrets
+import time
+import subprocess
+import sys
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import (Request, build_opener, ProxyHandler,
+                            HTTPRedirectHandler)
+
+API = 'http://127.0.0.1:8000'
+BACKEND = Path(sys.prefix).parent
+
+
+class ClientError(Exception):
+    pass
+
+
+
+# Windows Generic Credential, persisted only for this Windows user/computer.
+CREDENTIAL_TARGET = 'JARVIS.VoiceClient.127.0.0.1.8000'
+
+class Credential(ctypes.Structure):
+    _fields_ = [
+        ('Flags', wintypes.DWORD), ('Type', wintypes.DWORD),
+        ('TargetName', wintypes.LPWSTR), ('Comment', wintypes.LPWSTR),
+        ('LastWritten', wintypes.FILETIME), ('CredentialBlobSize', wintypes.DWORD),
+        ('CredentialBlob', ctypes.POINTER(ctypes.c_ubyte)),
+        ('Persist', wintypes.DWORD), ('AttributeCount', wintypes.DWORD),
+        ('Attributes', ctypes.c_void_p), ('TargetAlias', wintypes.LPWSTR),
+        ('UserName', wintypes.LPWSTR),
+    ]
+
+class WindowsVault:
+    def __init__(self):
+        if sys.platform != 'win32':
+            raise ClientError('Windows Credential Manager is available only on Windows.')
+        self.dll = ctypes.WinDLL('Advapi32.dll', use_last_error=True)
+        self.dll.CredReadW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(ctypes.POINTER(Credential))]
+        self.dll.CredReadW.restype = wintypes.BOOL
+        self.dll.CredWriteW.argtypes = [ctypes.POINTER(Credential), wintypes.DWORD]
+        self.dll.CredWriteW.restype = wintypes.BOOL
+        self.dll.CredDeleteW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD]
+        self.dll.CredDeleteW.restype = wintypes.BOOL
+        self.dll.CredFree.argtypes = [ctypes.c_void_p]
+        self.dll.CredFree.restype = None
+
+    def read(self):
+        ptr = ctypes.POINTER(Credential)()
+        if not self.dll.CredReadW(CREDENTIAL_TARGET, 1, 0, ctypes.byref(ptr)):
+            if ctypes.get_last_error() == 1168:
+                return None
+            raise ClientError('Could not read Windows Credential Manager.')
+        try:
+            c = ptr.contents
+            if not 0 < c.CredentialBlobSize <= 2560:
+                raise ClientError('Saved JARVIS credential is invalid. Use --forget to remove it.')
+            raw = ctypes.string_at(c.CredentialBlob, c.CredentialBlobSize)
+            try:
+                result = json.loads(raw.decode('utf-8'))
+            except (ValueError, UnicodeError):
+                raise ClientError('Saved JARVIS credential is invalid. Use --forget to remove it.') from None
+            if not valid_profile(result):
+                raise ClientError('Saved JARVIS credential is invalid. Use --forget to remove it.')
+            return result
+        finally:
+            self.dll.CredFree(ctypes.cast(ptr, ctypes.c_void_p))
+
+    def write(self, profile):
+        if not valid_profile(profile):
+            raise ClientError('Invalid sign-in settings.')
+        raw = json.dumps(profile, ensure_ascii=False).encode('utf-8')
+        if len(raw) > 2560:
+            raise ClientError('Sign-in settings are too large for Windows Credential Manager.')
+        buf = (ctypes.c_ubyte * len(raw)).from_buffer_copy(raw)
+        c = Credential()
+        c.Type = 1  # CRED_TYPE_GENERIC
+        c.TargetName = CREDENTIAL_TARGET
+        c.Comment = 'Opt-in JARVIS automatic voice sign-in'
+        c.UserName = profile['email']
+        c.CredentialBlobSize = len(raw)
+        c.CredentialBlob = ctypes.cast(buf, ctypes.POINTER(ctypes.c_ubyte))
+        c.Persist = 2  # CRED_PERSIST_LOCAL_MACHINE (current user, current PC)
+        try:
+            if not self.dll.CredWriteW(ctypes.byref(c), 0):
+                raise ClientError('Could not save sign-in in Windows Credential Manager.')
+        finally:
+            ctypes.memset(buf, 0, len(raw))
+
+    def delete(self):
+        if not self.dll.CredDeleteW(CREDENTIAL_TARGET, 1, 0):
+            if ctypes.get_last_error() != 1168:
+                raise ClientError('Could not remove saved JARVIS sign-in.')
+
+
+def valid_profile(p):
+    return (isinstance(p, dict)
+            and isinstance(p.get('email'), str) and 3 <= len(p['email']) <= 254
+            and isinstance(p.get('password'), str) and 1 <= len(p['password']) <= 128
+            and isinstance(p.get('city'), str) and 0 <= len(p['city']) <= 100
+            and type(p.get('live')) is bool)
+
+
+def sign_in(api, vault, manual=False):
+    profile = None if manual else vault.read()
+    if profile is not None:
+        try:
+            api.login(profile['email'], profile['password'])
+            print('AUTOMATIC SIGN-IN SUCCESSFUL', flush=True)
+            return profile['live'], profile['city']
+        except ClientError as exc:
+            if getattr(exc, 'status', None) != 401:
+                raise  # No repeated password attempts on service/network failures.
+            vault.delete()
+            print('Saved sign-in was rejected and removed. Please sign in again.')
+        finally:
+            profile.clear()
+    print('Sign in with your existing JARVIS account. Password input is hidden.')
+    email = input('Email: ').strip()
+    password = getpass.getpass('Password: ')
+    try:
+        api.login(email, password)
+        print('SIGNED IN SUCCESSFULLY')
+        print('Spoken commands are transcribed locally. Chat text may be sent to Groq and stored in your account history.')
+        print('Live lookups may send relevant text or city to external providers. Avoid sensitive information.')
+        live = input('Allow live news/weather/web lookups? [y/N]: ').strip().lower() in {'y', 'yes'}
+        city = input('Default weather city [Jaipur, India]: ').strip() or 'Jaipur, India'
+        if len(city) > 100:
+            raise ClientError('City must be at most 100 characters.')
+        print('Remembering sign-in stores your JARVIS password in Windows Credential Manager, not a text file.')
+        print('Other software running as your Windows user may be able to access it. Use only on a trusted personal PC.')
+        if input('Remember sign-in and live preferences on this PC? [y/N]: ').strip().lower() in {'y', 'yes'}:
+            vault.write({'email': email, 'password': password, 'live': live, 'city': city})
+            print('SAVED IN WINDOWS CREDENTIAL MANAGER', flush=True)
+        elif manual:
+            vault.delete()
+        return live, city
+    finally:
+        del password
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class JarvisAPI:
+    def __init__(self):
+        self.token = None
+        self.opener = build_opener(ProxyHandler({}), NoRedirect())
+
+    def request(self, path, payload=None, authenticated=False):
+        headers = {'Accept': 'application/json'}
+        if authenticated:
+            if not self.token:
+                raise ClientError('Sign in first.')
+            headers['Authorization'] = 'Bearer ' + self.token
+        body = None
+        if payload is not None:
+            headers['Content-Type'] = 'application/json'
+            body = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+        req = Request(API + path, data=body, headers=headers)
+        try:
+            with self.opener.open(req, timeout=90) as response:
+                data = json.loads(response.read().decode('utf-8'))
+        except HTTPError as exc:
+            messages = {401: 'Sign-in failed or session expired.',
+                        403: 'The backend denied this request.',
+                        422: 'Request format rejected by the backend.',
+                        429: 'Usage limit reached. Try again later.',
+                        503: 'Backend service unavailable. Check Neon or Groq status.'}
+            if exc.code == 401 and authenticated:
+                self.token = None
+            error = ClientError(messages.get(exc.code, f'Backend HTTP error {exc.code}.'))
+            error.status = exc.code
+            raise error from None
+        except (URLError, TimeoutError, OSError):
+            raise ClientError('Cannot reach JARVIS backend. Run SmartStartup.ps1 and retry.') from None
+        except (ValueError, UnicodeError):
+            raise ClientError('Backend did not return valid JSON.') from None
+        if not isinstance(data, dict):
+            raise ClientError('Unexpected backend response.')
+        return data
+
+    def login(self, email, password):
+        result = self.request('/auth/login', {'email': email, 'password': password})
+        token = result.get('token')
+        if not isinstance(token, str) or not token or not token.isascii() or any(c.isspace() for c in token):
+            raise ClientError('Login response did not contain the expected session token.')
+        self.token = token
+
+    def chat(self, message, live=False, city=''):
+        if not isinstance(message, str) or not 1 <= len(message.strip()) <= 4000:
+            raise ClientError('Please use a command between 1 and 4000 characters.')
+        return self.request('/chat', {'message': message.strip(), 'personality': 'classic',
+                                     'live_enabled': bool(live), 'city': city}, True)
+
+    def logout(self):
+        if self.token:
+            try:
+                self.request('/auth/logout', {}, True)
+            except ClientError:
+                print('Could not revoke session remotely. Local token discarded.')
+            finally:
+                self.token = None
+
+
+# Static PowerShell code. Spoken text is passed as data via stdin, never as code.
+SPEAK_SCRIPT = r'''
+$ErrorActionPreference = 'Stop'
+[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)
+$words = [Console]::In.ReadToEnd()
+$voice = New-Object -ComObject SAPI.SpVoice
+[void]$voice.Speak($words, 16)
+'''
+WAKE_SCRIPT = r'''
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Speech
+$culture = [System.Globalization.CultureInfo]::new('en-US')
+$engine = [System.Speech.Recognition.SpeechRecognitionEngine]::new($culture)
+try {
+    $builder = New-Object System.Speech.Recognition.GrammarBuilder
+    $builder.Culture = $culture
+    $builder.Append('Hey Jarvis')
+    $engine.LoadGrammar([System.Speech.Recognition.Grammar]::new($builder))
+    $engine.SetInputToDefaultAudioDevice()
+    while ($true) {
+        $result = $engine.Recognize([TimeSpan]::FromSeconds(5))
+        if ($null -ne $result -and $result.Text -eq 'Hey Jarvis' -and $result.Confidence -ge 0.65) {
+            [Console]::WriteLine('WAKE_ACCEPTED')
+            break
+        }
+    }
+} finally { $engine.Dispose() }
+'''
+
+
+def ps_args(script):
+    encoded = base64.b64encode(script.encode('utf-16-le')).decode('ascii')
+    return ['powershell.exe', '-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', encoded]
+
+
+def speech_preview(text, limit=380):
+    """Keep speech brief; full text is always printed separately."""
+    lines = []
+    for line in text.splitlines():
+        if re.match(r'^\s*(?:retrieved at\b|sources?\s*:|references\s*:)', line, re.I):
+            continue
+        line = re.sub(r'\[([^\]]+)\]\(https?://[^)]+\)', r'\1', line)
+        line = re.sub(r'https?://\S+', '', line)
+        line = re.sub(r'\s*[–—-]\s*published\b.*$', '', line, flags=re.I)
+        line = re.sub(r'[*#`]', '', line).strip()
+        if line:
+            lines.append(line)
+    speech = ' '.join(lines)
+    speech = re.sub(r'\s+', ' ', speech).strip()
+    if not speech:
+        return 'The full response is available in your terminal, sir.'
+    if len(speech) > limit:
+        short = speech[:limit].rsplit(' ', 1)[0].rstrip(' ,;:-')
+        if not short:
+            short = speech[:limit]
+        speech = short + '. The full response is in your terminal.'
+    return speech
+
+
+def speak(text):
+    print('JARVIS:', text, flush=True)
+    speech = speech_preview(text)
+    print('[Speaking a brief response...]', flush=True)
+    try:
+        subprocess.run(ps_args(SPEAK_SCRIPT), input=speech.encode('utf-8'),
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       check=True, timeout=40)
+    except subprocess.TimeoutExpired:
+        print('Voice output timed out. Continuing without audio.', flush=True)
+    except (OSError, subprocess.SubprocessError):
+        print('Windows voice output unavailable. Read the answer above.', flush=True)
+    finally:
+        print('[Voice output finished.]', flush=True)
+
+
+def wait_for_wake():
+    print('\nStandby: say Hey JARVIS. Press Ctrl+C to exit.', flush=True)
+    # Recognition ends and releases microphone before Whisper takes over.
+    proc = subprocess.Popen(ps_args(WAKE_SCRIPT), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        output, _ = proc.communicate()
+        if proc.returncode != 0 or b'WAKE_ACCEPTED' not in output:
+            raise ClientError('Windows wake listener failed. Disable other microphone listeners and check audio settings.')
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
+def load_listener():
+    path = BACKEND / 'whisper_voice.py'
+    if not path.is_file():
+        raise ClientError('whisper_voice.py not found. Run using the existing backend .voice-venv Python.')
+    spec = importlib.util.spec_from_file_location('jarvis_existing_whisper', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    if not callable(getattr(module, 'listen', None)):
+        raise ClientError('Existing Whisper file has no listen() function.')
+    return module.listen
+
+
+def normalized(text):
+    return re.sub(r'[^a-z0-9 ]', '', text.lower()).strip()
+
+
+# Separate local desktop feature. The existing HTTP command endpoint remains unchanged.
+LOCAL_KINDS = frozenset({'app', 'folder', 'site', 'volume'})
+CHALLENGE_WORDS = ('amber', 'blue', 'green', 'silver', 'orange', 'purple')
+
+
+def active_desktop():
+    """Conservative check: deny when the normal input desktop cannot be verified."""
+    if sys.platform != 'win32':
+        return False
+    u = ctypes.WinDLL('user32', use_last_error=True)
+    u.OpenInputDesktop.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    u.OpenInputDesktop.restype = wintypes.HANDLE
+    u.GetUserObjectInformationW.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+    u.GetUserObjectInformationW.restype = wintypes.BOOL
+    u.CloseDesktop.argtypes = [wintypes.HANDLE]
+    u.CloseDesktop.restype = wintypes.BOOL
+    h = u.OpenInputDesktop(0, False, 0x0001)  # DESKTOP_READOBJECTS
+    if not h:
+        return False
+    try:
+        name = ctypes.create_unicode_buffer(256)
+        needed = wintypes.DWORD()
+        ok = u.GetUserObjectInformationW(h, 2, ctypes.cast(name, ctypes.c_void_p), ctypes.sizeof(name), ctypes.byref(needed))
+        return bool(ok and name.value.casefold() == 'default')
+    finally:
+        u.CloseDesktop(h)
+
+
+def worker_action(request, engine, desktop=active_desktop):
+    """Re-parse literal user input; never execute a model-produced tool call."""
+    if not isinstance(request, dict):
+        raise ValueError('Invalid request.')
+    message = request.get('message')
+    if not isinstance(message, str) or not 1 <= len(message) <= 250:
+        return {'supported': False}
+    command = engine.parse(message)
+    if command is None or command.kind not in LOCAL_KINDS or not command.confirm:
+        return {'supported': False}
+    # Also check explicit target allowlists, rather than trusting arbitrary kinds.
+    targets = {'app': set(engine.APPS.values()), 'folder': set(engine.FOLDERS),
+               'site': set(engine.SITES), 'volume': {'up', 'down', 'mute'}}
+    if command.target not in targets[command.kind]:
+        return {'supported': False}
+    descriptor = {'kind': command.kind, 'target': command.target, 'label': command.label}
+    if request.get('mode') == 'preview':
+        return {'supported': True, 'action': descriptor}
+    if request.get('mode') != 'execute' or request.get('action') != descriptor:
+        raise ValueError('Action does not match the approved preview.')
+    if not desktop():
+        raise ValueError('Normal Windows desktop is unavailable. No action performed.')
+    return {'supported': True, 'reply': engine.execute(command)}
+
+
+def local_worker():
+    # This subprocess uses the existing backend Python environment, where psutil is installed.
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import windows_commands
+        raw = sys.stdin.buffer.read(8193)
+        if len(raw) > 8192:
+            raise ValueError('Request too large.')
+        result = worker_action(json.loads(raw.decode('utf-8')), windows_commands)
+    except (ValueError, RuntimeError, OSError) as exc:
+        result = {'error': str(exc)[:300]}
+    except Exception:
+        result = {'error': 'Local Windows command engine unavailable.'}
+    print(json.dumps(result, ensure_ascii=True), flush=True)
+    return 0
+
+
+
+# V5: exact master volume uses the Python 3.12 voice environment.
+# Only literal, single-purpose commands are accepted, never model output.
+def volume_command(message):
+    text = re.sub(r'^\s*(?:hey\s+)?(?:jarvis|javis)[\s,:]+', '', message, flags=re.I)
+    text = re.sub(r'^\s*please\s+', '', text, flags=re.I)
+    text = ' '.join(text.lower().strip().rstrip('.!?').split())
+    if text in {'what is my current volume', "what's my current volume",
+                'check my volume', 'current volume', 'what is the current volume',
+                'check system volume', 'what is my volume'}:
+        return {'kind': 'audio_read', 'target': 'status', 'label': 'Read system volume'}
+    if text in {'mute system volume', 'mute volume', 'mute my volume', 'mute audio'}:
+        return {'kind': 'audio_mute', 'target': True, 'label': 'Mute system volume'}
+    if text in {'unmute system volume', 'unmute volume', 'unmute my volume', 'unmute audio'}:
+        return {'kind': 'audio_mute', 'target': False, 'label': 'Unmute system volume'}
+    match = re.fullmatch(r'(?:set|adjust|change|increase|decrease|reduce|raise|lower) (?:my )?(?:system )?volume to (.+)', text)
+    if match:
+        value = re.fullmatch(r'(\d{1,3})\s*(?:%|percent|per cent)?', match.group(1))
+        if not value or not 0 <= int(value.group(1)) <= 100:
+            raise ClientError('Please specify a volume from 0 to 100 percent, using one command at a time.')
+        level = int(value.group(1))
+        return {'kind': 'audio_set', 'target': level, 'label': f'Set system volume to {level} percent'}
+    return None
+
+
+def get_audio_endpoint():
+    try:
+        from pycaw.pycaw import AudioUtilities
+        device = AudioUtilities.GetSpeakers()
+        if device is None:
+            raise RuntimeError('No audio output')
+        return device.EndpointVolume
+    except Exception:
+        raise ClientError('Windows audio endpoint unavailable. Check your speakers and Pycaw installation.') from None
+
+
+def audio_result(action, endpoint):
+    kind = action['kind']
+    target = action['target']
+    if kind == 'audio_set' and type(target) is int and 0 <= target <= 100:
+        endpoint.SetMasterVolumeLevelScalar(target / 100.0, None)
+    elif kind == 'audio_mute' and type(target) is bool:
+        endpoint.SetMute(int(target), None)
+    elif kind != 'audio_read' or target != 'status':
+        raise ClientError('Unsupported volume action.')
+    actual = round(endpoint.GetMasterVolumeLevelScalar() * 100)
+    muted = bool(endpoint.GetMute())
+    if kind == 'audio_set' and abs(actual - target) > 1:
+        return f'Windows reports {actual} percent, not the requested {target} percent. ' + ('Audio is muted.' if muted else 'Audio is unmuted.')
+    if kind == 'audio_mute' and muted != target:
+        return 'Windows did not report the requested mute state.'
+    return f'System volume is {actual} percent, sir. ' + ('Audio is muted.' if muted else 'Audio is unmuted.')
+
+
+def run_audio_action(mode, message, action=None, desktop=active_desktop, endpoint_factory=get_audio_endpoint):
+    descriptor = volume_command(message)
+    if descriptor is None:
+        return {'supported': False}
+    if mode == 'preview':
+        return {'supported': True, 'action': descriptor}
+    if mode != 'execute' or descriptor != action:
+        raise ClientError('Volume action does not match the approved preview.')
+    if not desktop():
+        raise ClientError('Normal Windows desktop is unavailable. No volume action performed.')
+    try:
+        return {'supported': True, 'reply': audio_result(descriptor, endpoint_factory())}
+    except ClientError:
+        raise
+    except Exception:
+        raise ClientError('Windows audio action could not be verified. Check your volume before retrying.') from None
+
+
+def call_local_worker(mode, message, action=None):
+    if volume_command(message) is not None:
+        return run_audio_action(mode, message, action)
+    python = BACKEND / '.venv' / 'Scripts' / 'python.exe'
+    script = Path(__file__).resolve()
+    if not python.is_file() or not (script.parent / 'windows_commands.py').is_file():
+        raise ClientError('Install this test client inside the backend folder first.')
+    payload = json.dumps({'mode': mode, 'message': message, 'action': action}).encode('utf-8')
+    try:
+        proc = subprocess.run([str(python), '-X', 'utf8', str(script), '--local-worker'],
+                              input=payload, capture_output=True, timeout=15, cwd=str(BACKEND), check=True)
+        result = json.loads(proc.stdout.decode('utf-8'))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        raise ClientError('Local action engine did not respond. Do not repeat an action until you check its result.') from None
+    if not isinstance(result, dict):
+        raise ClientError('Invalid local action response.')
+    if result.get('error'):
+        raise ClientError(str(result['error']))
+    return result
+
+
+def try_local_control(api, command, listen, say=speak, worker=call_local_worker,
+                      choose=secrets.choice, clock=time.monotonic):
+    # Called only for a direct microphone transcription, when explicitly enabled.
+    if len(command) > 250:
+        return False
+    preview = worker('preview', command)
+    if not preview.get('supported'):
+        return False
+    action = preview['action']
+    if action.get('kind') == 'audio_read':
+        api.request('/auth/me', authenticated=True)
+        result = worker('execute', command, action)
+        say(result['reply'])
+        return True
+    word = choose(CHALLENGE_WORDS)
+    say(f"Requested action: {action['label']}. To approve, say confirm {word}. Otherwise say cancel.")
+    deadline = clock() + 25
+    approval = listen()
+    if (not isinstance(approval, str) or clock() > deadline or
+            normalized(approval) != 'confirm ' + word):
+        say('Action cancelled, sir. Nothing was executed.')
+        return True
+    # Require a still-valid authenticated session before any local side effect.
+    api.request('/auth/me', authenticated=True)
+    if clock() > deadline:
+        say('Approval expired. Nothing was executed.')
+        return True
+    result = worker('execute', command, action)
+    reply = result.get('reply')
+    if not isinstance(reply, str) or not reply.strip():
+        raise ClientError('Local action result unavailable. Check the desktop before retrying.')
+    say(reply)
+    return True
+
+
+def handle_command(api, command, live, city, say=speak, listen=None, local_controls=False):
+    norm = normalized(command)
+    if norm in {'exit jarvis', 'jarvis exit', 'quit jarvis'}:
+        say('Goodbye, sir.')
+        return 'exit'
+    if norm in {'stop listening', 'go to sleep', 'standby', 'jarvis stop listening'}:
+        say('Returning to standby, sir.')
+        return 'standby'
+    # Avoid persistent memory writes caused by a mistaken voice transcription.
+    if re.match(r'^remember\b', command.strip(), re.I):
+        say('Please use the dashboard to save a memory, sir.')
+        return 'continue'
+    if local_controls and listen is not None and try_local_control(api, command, listen, say):
+        return 'continue'
+    result = api.chat(command, live, city)
+    if result.get('pending_action'):
+        # V8 requires approval from the dashboard using the originating session.
+        # Do not spoof Origin, print the token, or call any execution endpoint.
+        say('This action needs dashboard approval. Please repeat the command in your signed-in dashboard and approve it there. No action was executed here.')
+        return 'continue'
+    reply = result.get('reply')
+    if not isinstance(reply, str) or not reply.strip():
+        raise ClientError('Backend response did not contain a readable reply.')
+    say(reply)
+    return 'continue'
+
+
+def conversation(api, listen, live, city, wake_mode, local_controls=False):
+    while True:
+        if wake_mode:
+            wait_for_wake()
+        speak('Yes sir. How may I assist you?')
+        misses = 0
+        while misses < 2:
+            print("[Ready for your next command.]", flush=True)
+            command = listen()
+            if not isinstance(command, str) or not command.strip():
+                misses += 1
+                if misses < 2:
+                    speak('I did not catch that. Please try again.')
+                continue
+            misses = 0
+            try:
+                outcome = handle_command(api, command, live, city, listen=listen, local_controls=local_controls)
+            except ClientError as exc:
+                speak(str(exc))
+                # Do not automatically replay a request that might have been processed.
+                if not api.token:
+                    return
+                continue
+            if outcome == 'exit':
+                return
+            if outcome == 'standby':
+                break
+        if misses >= 2:
+            speak('No command detected. Returning to standby.' if wake_mode else 'No command detected. Ending this session.')
+        if not wake_mode:
+            return
+
+
+def main():
+    if sys.argv[1:] == ['--local-worker']:
+        return local_worker()
+    parser = argparse.ArgumentParser(description='JARVIS authenticated voice client')
+    parser.add_argument('--wake', action='store_true', help='Wait for Hey JARVIS between conversations')
+    parser.add_argument('--local-controls', action='store_true', help='Opt in to limited local voice actions with spoken confirmation')
+    options = parser.add_mutually_exclusive_group()
+    options.add_argument('--forget', action='store_true', help='Remove saved sign-in and exit')
+    options.add_argument('--manual', action='store_true', help='Sign in manually and update saved preferences')
+    args = parser.parse_args()
+    api = JarvisAPI()
+    try:
+        vault = WindowsVault()
+        if args.forget:
+            vault.delete()
+            print('SAVED SIGN-IN REMOVED')
+            return 0
+        health = api.request('/')
+        if health.get('assistant') != 'JARVIS' or health.get('status') != 'online':
+            raise ClientError('The local API does not identify itself as JARVIS.')
+        print('JARVIS V8 | HANDS-FREE VOICE CLIENT V5.1')
+        print('Disable tray/browser wake mode before using this client. Ctrl+C exits.')
+        print('Chat text may be sent to Groq and stored in your account history. Live lookups may use external providers.')
+        live, city = sign_in(api, vault, args.manual)
+        if args.local_controls:
+            print('Local voice actions are opt-in. Voice confirmation is not speaker authentication.')
+            if input('Enable limited local actions for this session? [y/N]: ').strip().lower() not in {'y', 'yes'}:
+                args.local_controls = False
+        print('LOCAL CONTROLS: ENABLED' if args.local_controls else 'LOCAL CONTROLS: DISABLED', flush=True)
+        listen = load_listener()
+        print('VOICE CLIENT READY')
+        conversation(api, listen, live, city, args.wake, args.local_controls)
+    except KeyboardInterrupt:
+        print('\nVoice client stopped.')
+    except ClientError as exc:
+        print('JARVIS:', exc)
+        return 1
+    except Exception as exc:
+        # Avoid dumping potentially sensitive request/response data.
+        print(f'Voice client failed ({type(exc).__name__}). Check microphone and existing Whisper setup.')
+        return 1
+    finally:
+        api.logout()
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

@@ -1,0 +1,10 @@
+/* Additive visual layer: existing controls and state are untouched. */
+.wireframe-reactor{width:100%;height:clamp(260px,33vw,420px);position:relative;isolation:isolate;overflow:hidden;color:var(--accent,#67e3ff);background:radial-gradient(ellipse at 50% 43%,#0c2431 0%,#04080d 62%,#030508 100%);border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:8px;}
+.wireframe-glow{position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at 50% 45%,color-mix(in srgb,currentColor 13%,transparent),transparent 53%);opacity:.65;}
+.wireframe-canvas,.wireframe-fallback{position:absolute;inset:0;width:100%;height:100%;display:block;}
+.wireframe-canvas{opacity:0;}.wireframe-canvas[data-ready='true']{opacity:1;}.wireframe-reactor:has(.wireframe-canvas[data-ready='true']) .wireframe-fallback{visibility:hidden;}
+.wireframe-id,.wireframe-axis{position:absolute;bottom:12px;left:14px;font:10px/1.2 Consolas,monospace;letter-spacing:.12em;color:currentColor;opacity:.8;pointer-events:none;}.wireframe-id i{display:inline-block;width:4px;height:4px;border-radius:50%;margin:0 6px 2px;background:currentColor;}.wireframe-axis{left:auto;right:14px;opacity:.55;}
+.reactor-stage:has(.wireframe-reactor){margin:12px 13px 10px;}.reactor-stage:has(.wireframe-reactor)::before,.reactor-stage:has(.wireframe-reactor)::after{display:none;}
+.access-visual .wireframe-reactor{height:clamp(280px,42vw,550px);}
+.core-panel:has(.wireframe-reactor){background:#080d14;}
+@media(max-width:600px){.wireframe-reactor{height:270px;}.access-visual .wireframe-reactor{height:230px;}.wireframe-id,.wireframe-axis{font-size:8px;}}

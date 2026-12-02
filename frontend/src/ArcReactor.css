@@ -1,0 +1,72 @@
+/* JARVIS V7.1 — cosmetic-only arc reactor upgrade. */
+.phase7 .arc-reactor {
+  --reactor-color: var(--accent, #58c9ff);
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  width: min(320px, 90%, 34dvh);
+  aspect-ratio: 1;
+  flex: 0 0 auto;
+  margin: 12px auto 8px;
+  color: var(--reactor-color);
+}
+.phase7[data-status="listening"] .arc-reactor { --reactor-color: #b6a2ff; }
+.phase7[data-status="thinking"] .arc-reactor { --reactor-color: #ffb347; }
+.phase7[data-status="speaking"] .arc-reactor { --reactor-color: #60eaff; }
+.phase7 .arc-reactor__halo {
+  position: absolute;
+  inset: 8%;
+  z-index: 0;
+  border-radius: 50%;
+  background: radial-gradient(ellipse, var(--reactor-color), transparent 69%);
+  opacity: .18;
+  filter: blur(24px);
+  transition: background .25s;
+  animation: arc-halo 3.6s ease-in-out infinite;
+  pointer-events: none;
+}
+.phase7 .arc-reactor__hud { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; overflow: visible; }
+.phase7 .arc-reactor__track { stroke: currentColor; stroke-width: .8; opacity: .26; }
+.phase7 .arc-reactor__trace { stroke: currentColor; stroke-width: 2; stroke-dasharray: 36 18 6 18; opacity: .8; animation: arc-flow 7s linear infinite; }
+.phase7 .arc-reactor__brackets { stroke: currentColor; stroke-width: 1.7; opacity: .7; }
+.phase7 .arc-reactor__ticks { stroke: currentColor; stroke-width: 2; opacity: .65; }
+.phase7 .arc-reactor__image {
+  position: relative;
+  z-index: 2;
+  width: 88%;
+  height: auto;
+  max-width: none;
+  display: block;
+  object-fit: contain;
+  /* The original black background blends into the dark dashboard. */
+  mix-blend-mode: screen;
+  filter: drop-shadow(0 0 12px var(--reactor-color));
+  transition: filter .25s;
+  animation: arc-breathe 3.6s ease-in-out infinite;
+  pointer-events: none;
+  user-select: none;
+}
+.phase7[data-status="listening"] .arc-reactor__image,
+.phase7[data-status="speaking"] .arc-reactor__image { animation-duration: .85s; }
+.phase7[data-status="thinking"] .arc-reactor__image { animation-duration: 1.35s; }
+.phase7[data-status="thinking"] .arc-reactor__trace,
+.phase7[data-status="speaking"] .arc-reactor__trace { animation-duration: 1.8s; }
+.phase7[data-status="listening"] .arc-reactor__halo,
+.phase7[data-status="speaking"] .arc-reactor__halo { animation-duration: .85s; }
+.phase7[data-status="thinking"] .status { color: #ffb347; }
+.phase7 .core-section { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.phase7 .core-section::-webkit-scrollbar { width: 6px; }
+.phase7 .core-section::-webkit-scrollbar-thumb { background: var(--line); border-radius: 8px; }
+.phase7 .core-section::-webkit-scrollbar-track { background: transparent; }
+@keyframes arc-breathe { 0%,100% { transform: scale(1); } 50% { transform: scale(1.035); } }
+@keyframes arc-halo { 0%,100% { opacity: .15; transform: scale(.96); } 50% { opacity: .35; transform: scale(1.08); } }
+@keyframes arc-flow { to { stroke-dashoffset: -78; } }
+.phase7[data-reduced="true"] .arc-reactor__image,
+.phase7[data-reduced="true"] .arc-reactor__halo,
+.phase7[data-reduced="true"] .arc-reactor__trace { animation: none; transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .phase7 .arc-reactor__image, .phase7 .arc-reactor__halo, .phase7 .arc-reactor__trace { animation: none; transition: none; }
+}
+@media (max-width: 1050px) { .phase7 .arc-reactor { width: min(260px, 75%, 34dvh); } }
+@media (max-width: 650px) { .phase7 .arc-reactor { width: min(260px, 76vw, 34dvh); } }

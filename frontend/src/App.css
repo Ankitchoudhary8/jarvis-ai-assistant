@@ -1,0 +1,291 @@
+
+.dashboard {
+  min-height: 100vh;
+  padding: 24px;
+  background: radial-gradient(
+    ellipse at center, #10243f, #030710 70%
+  );
+  color: #dcecff;
+}
+
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 18px 24px;
+  border-bottom: 1px solid #25466b;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  color: #48b9ff;
+}
+
+.brand h1 {
+  margin: 0;
+  font-size: 28px;
+  letter-spacing: 7px;
+}
+
+.brand small {
+  font-size: 10px;
+  letter-spacing: 2px;
+}
+
+.icon-btn {
+  background: transparent;
+  color: #48b9ff;
+  border: 1px solid #25466b;
+  border-radius: 10px;
+  padding: 12px;
+  cursor: pointer;
+}
+
+main {
+  display: grid;
+  grid-template-columns: 230px minmax(280px, 1fr) 330px;
+  gap: 22px;
+  min-height: 78vh;
+  padding: 25px 0;
+}
+
+.systems,
+.chat {
+  padding: 20px;
+  background: rgba(8, 20, 36, 0.85);
+  border: 1px solid #203c5b;
+  border-radius: 16px;
+}
+
+h3 {
+  color: #52bcff;
+  font-size: 13px;
+  letter-spacing: 2px;
+  margin-bottom: 24px;
+}
+
+.systems p {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #91abc5;
+  font-size: 13px;
+  padding: 12px 0;
+}
+
+.systems svg {
+  width: 17px;
+  color: #ffb347;
+}
+
+.core-section {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  text-align: center;
+}
+
+.eyebrow {
+  font-size: 11px;
+  letter-spacing: 5px;
+  color: #6b9ac0;
+}
+
+.reactor {
+  position: relative;
+  width: min(320px, 100%);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  margin: 35px 0;
+}
+
+.ring {
+  position: absolute;
+  border-radius: 50%;
+}
+
+.ring-outer {
+  inset: 0;
+  border: 3px dashed #35aaff;
+  box-shadow: 0 0 25px #1687ec55;
+}
+
+.ring-middle {
+  inset: 23px;
+  border: 5px solid transparent;
+  border-top-color: #ffb347;
+  border-bottom-color: #ffb347;
+}
+
+.ring-inner {
+  inset: 51px;
+  border: 3px dashed #46c7ff;
+  box-shadow: inset 0 0 30px #1687ec33;
+}
+
+.energy-core {
+  width: 42%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle, #b7eaff, #1687ec, #052653
+  );
+  box-shadow: 0 0 60px #1687ec;
+  display: grid;
+  place-items: center;
+  color: white;
+}
+
+.core-section h2 {
+  font-size: 34px;
+  letter-spacing: 10px;
+  color: #63c4ff;
+}
+
+.status {
+  margin: 12px;
+  color: #ffb347;
+  letter-spacing: 5px;
+  font-size: 13px;
+}
+
+.core-section p {
+  color: #91abc5;
+}
+
+.mic-button {
+  margin-top: 30px;
+  width: 70px;
+  height: 70px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid #48b9ff;
+  background: #102b48;
+  color: #48b9ff;
+  box-shadow: 0 0 25px #1687ec44;
+  cursor: pointer;
+}
+
+.chat {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.messages {
+  flex: 1;
+  overflow-y: auto;
+  max-height: 520px;
+}
+
+.message {
+  background: #10253d;
+  border-left: 3px solid #48b9ff;
+  padding: 14px;
+  border-radius: 7px;
+  margin-bottom: 15px;
+  overflow-wrap: anywhere;
+}
+
+.message strong {
+  font-size: 11px;
+  letter-spacing: 2px;
+  color: #48b9ff;
+}
+
+.message p {
+  margin-top: 8px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.message.user {
+  border-left-color: #ffb347;
+  background: #30251a;
+}
+
+.message.user strong {
+  color: #ffb347;
+}
+
+form {
+  display: flex;
+  gap: 8px;
+  margin-top: 15px;
+}
+
+input {
+  width: 100%;
+  min-width: 0;
+  padding: 12px;
+  background: #050d19;
+  color: white;
+  border: 1px solid #25466b;
+  border-radius: 8px;
+  outline-color: #48b9ff;
+}
+
+form button {
+  background: #1379bd;
+  color: white;
+  border: none;
+  padding: 12px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+form button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+button:hover:not(:disabled) {
+  filter: brightness(1.3);
+}
+
+footer {
+  text-align: center;
+  font-size: 10px;
+  letter-spacing: 3px;
+  color: #607f9e;
+  padding: 15px;
+}
+
+@media (max-width: 1050px) {
+  main {
+    grid-template-columns: 1fr;
+  }
+
+  .systems {
+    display: none;
+  }
+
+  .chat {
+    min-height: 300px;
+  }
+}
+
+@media (max-width: 480px) {
+  .dashboard {
+    padding: 12px;
+  }
+
+  header {
+    padding: 12px 0;
+  }
+
+  .brand h1 {
+    font-size: 20px;
+    letter-spacing: 3px;
+  }
+
+  .core-section h2 {
+    font-size: 24px;
+    letter-spacing: 5px;
+  }
+}
